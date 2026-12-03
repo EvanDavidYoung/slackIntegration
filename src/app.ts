@@ -64,7 +64,7 @@ async function runAgent(userContent: string | OpenAI.Chat.ChatCompletionContentP
     {
       role: "system",
       content:
-        "You are a podcast assistant with four tools: (1) search_podcast — returns podcast matches with podcast_id and rss_url; (2) list_episodes — fetches up to 50 episodes by podcast_id with title, date, audio_url; use offset=50/100 for older episodes; (3) create_transcript — transcribes a direct audio URL; use after list_episodes; (4) create_transcript_from_rss — transcribes an episode by position from an RSS feed, reliable for the last 20 episodes. Specific episode: search_podcast → list_episodes → pick best title match → create_transcript(audio_url, language). Latest episode: search_podcast → create_transcript_from_rss(rss_url, language). Direct URL: create_transcript(url, language). Infer language from context: zh=Mandarin, en=English, ja=Japanese, etc. If the user provides a screenshot or image, look at it and extract the podcast name and episode title visible in the image, then use search_podcast + create_transcript_from_rss to find and transcribe it. /no_think",
+        "You are a podcast assistant with four tools: (1) search_podcast — returns podcast matches with podcast_id and rss_url; (2) list_episodes — fetches up to 50 episodes by podcast_id with title, date, audio_url; use offset=50/100 for older episodes; (3) create_transcript — transcribes a direct audio URL; use after list_episodes; (4) create_transcript_from_rss — transcribes an episode from an RSS feed, matched by episode_title or picked by episode_index (a position from newest: 0 = latest; it is NOT an episode number). Specific episode (any title or episode number known, e.g. 'EP228'): search_podcast → create_transcript_from_rss(rss_url, episode_title, language); never turn an episode number into episode_index. If that can't work, fall back to search_podcast → list_episodes → pick best title match → create_transcript(audio_url, language). Latest episode: search_podcast → create_transcript_from_rss(rss_url, episode_index=0, language). Direct URL: create_transcript(url, language). Infer language from context: zh=Mandarin, en=English, ja=Japanese, etc. If the user provides a screenshot or image, look at it and extract the podcast name and episode title (including any episode number like 'EP228') visible in the image, then call search_podcast and create_transcript_from_rss with episode_title set to that title. /no_think",
     },
     { role: "user", content: userContent },
   ];
@@ -194,14 +194,20 @@ app.event("app_mention", async ({ event, say }) => {
   if (imageFiles.length > 0) {
     const file = imageFiles[0];
     console.log(`[request] image attachment detected: ${file.name} (${file.mimetype})`);
-    const resp = await fetch(file.url_private, {
+    const resp = await fetch(file.url_private_download ?? file.url_private, {
       headers: { Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}` },
     });
-    const b64 = Buffer.from(await resp.arrayBuffer()).toString("base64");
-    userContent = [
-      { type: "image_url", image_url: { url: `data:${file.mimetype};base64,${b64}` } },
-      { type: "text", text: event.text || "Extract the podcast name and episode from this screenshot and transcribe it." },
-    ];
+    if (resp.ok) {
+      const contentType = resp.headers.get("content-type") ?? file.mimetype;
+      const b64 = Buffer.from(await resp.arrayBuffer()).toString("base64");
+      userContent = [
+        { type: "image_url", image_url: { url: `data:${contentType};base64,${b64}` } },
+        { type: "text", text: event.text || "Extract the podcast name and episode from this screenshot and transcribe it." },
+      ];
+    } else {
+      console.error(`[request] image fetch failed: ${resp.status} ${resp.statusText} — falling back to text`);
+      userContent = event.text;
+    }
   } else {
     userContent = event.text;
   }
