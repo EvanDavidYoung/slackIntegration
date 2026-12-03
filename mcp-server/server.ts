@@ -61,12 +61,13 @@ function createServer() {
       {
         name: "create_transcript_from_rss",
         description:
-          "Transcribe an episode by position from an RSS feed. episode_index 0 = latest, 1 = second-latest, etc. Reliable for the last 20 episodes only — for older episodes use list_episodes + create_transcript instead. Returns a job_id immediately; result delivered via webhook when complete.",
+          "Transcribe an episode from an RSS feed, picked by title or by position. If you know anything about the episode's title (from the user's message or a screenshot, e.g. 'EP228' or a few title words), pass it as episode_title — the feed is searched for the best title match. Use episode_index only for relative requests like 'latest' (0) or 'second-latest' (1); it is a position counted from the newest episode, NOT an episode number. Returns a job_id immediately; result delivered via webhook when complete.",
         inputSchema: {
           type: "object",
           properties: {
             rss_url: { type: "string", description: "RSS feed URL of the podcast" },
-            episode_index: { type: "number", description: "Episode index (0 = latest, 1 = second-latest, etc.)." },
+            episode_title: { type: "string", description: "Episode title or distinctive part of it (e.g. 'EP228', 'He Learned Chinese Backwards'). Preferred over episode_index whenever any title info is known." },
+            episode_index: { type: "number", description: "Position from newest (0 = latest, 1 = second-latest). NOT the episode number. Ignored when episode_title is given." },
             language: { type: "string", description: "BCP-47 language code (e.g. 'zh', 'en', 'ja'). Infer from context." },
           },
           required: ["rss_url"],
@@ -168,8 +169,16 @@ function createServer() {
       };
 
     } else if (request.params.name === "create_transcript_from_rss") {
-      const { rss_url, episode_index, language } = request.params.arguments as { rss_url: string; episode_index?: number; language?: string };
-      const body = JSON.stringify({ rss_url, episode_index: episode_index ?? 0, language, callback_url: MCP_CALLBACK_URL });
+      const { rss_url, episode_index, episode_title, language } = request.params.arguments as {
+        rss_url: string; episode_index?: number; episode_title?: string; language?: string;
+      };
+      const body = JSON.stringify({
+        rss_url,
+        episode_index: episode_index ?? 0,
+        episode_title: episode_title?.trim() || undefined,
+        language,
+        callback_url: MCP_CALLBACK_URL,
+      });
       console.log(`[mcp-server] POST /api/transcribe/rss body=${body}`);
 
       const submitRes = await fetch(`${TRANSCRIPTION_API_BASE}/api/transcribe/rss`, {
